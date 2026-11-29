@@ -1,0 +1,31 @@
+{
+  "title": "Docs Hub",
+  "tagline": "Self-hosted documentation portal powered by Docusaurus & SQLite CMS",
+  "navbarTitle": "Docs Hub",
+  "logoUrl": "img/logo.svg",
+  "footerCopyright": "Copyright © 2026 Docs Hub. Built with Docusaurus CMS.",
+  "primaryColor": "#2e8555",
+  "defaultColorMode": "light",
+  "announcementEnabled": false,
+  "announcementText": "",
+  "announcementBg": "#2e8555",
+  "announcementTextColor": "#ffffff",
+  "heroPrimaryBtnLabel": "Read the Docs",
+  "heroPrimaryBtnTo": "/docs/intro",
+  "heroSecondaryBtnLabel": "Open CMS Admin",
+  "heroSecondaryBtnTo": "pathname:///admin/",
+  "featureCards": [
+    {
+      "title": "1. Visual Tiptap Editor",
+      "description": "Write guides with slash commands, tables, callouts, Mermaid diagrams, drag-and-drop WebP image uploads, and revision history."
+    },
+    {
+      "title": "2. Role-Based Governance",
+      "description": "Argon2id auth with optional 2FA, Admin/Moderator/Contributor approval workflows, scheduled publishing, and full audit logging."
+    },
+    {
+      "title": "3. Self-Hosted & Docker-Ready",
+      "description": "Single SQLite database with FTS5 instant search, threaded reader comments, Apprise alerts, S3/R2/local storage, and one-click backups."
+    }
+  ]
+}
