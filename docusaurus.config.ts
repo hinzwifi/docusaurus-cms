@@ -16,6 +16,10 @@ interface SiteBranding {
   announcementText?: string;
   announcementBg?: string;
   announcementTextColor?: string;
+  customCss?: string;
+  analyticsScriptUrl?: string;
+  analyticsDomain?: string;
+  locales?: string[];
 }
 
 const defaultBranding: SiteBranding = {
@@ -29,6 +33,7 @@ const defaultBranding: SiteBranding = {
   announcementText: '',
   announcementBg: '#2e8555',
   announcementTextColor: '#ffffff',
+  locales: ['en'],
 };
 
 let branding: SiteBranding = defaultBranding;
@@ -36,6 +41,9 @@ try {
   const brandingPath = path.join(__dirname, 'site-branding.json');
   if (fs.existsSync(brandingPath)) {
     const parsed = JSON.parse(fs.readFileSync(brandingPath, 'utf-8')) as Partial<SiteBranding>;
+    const parsedLocales = Array.isArray(parsed.locales)
+      ? parsed.locales.map((l) => String(l).trim()).filter(Boolean)
+      : ['en'];
     branding = {
       title: parsed.title?.trim() || defaultBranding.title,
       tagline: parsed.tagline?.trim() || defaultBranding.tagline,
@@ -48,6 +56,9 @@ try {
       announcementText: parsed.announcementText?.trim() || '',
       announcementBg: parsed.announcementBg?.trim() || '#2e8555',
       announcementTextColor: parsed.announcementTextColor?.trim() || '#ffffff',
+      analyticsScriptUrl: parsed.analyticsScriptUrl?.trim() || '',
+      analyticsDomain: parsed.analyticsDomain?.trim() || '',
+      locales: parsedLocales.includes('en') ? parsedLocales : ['en', ...parsedLocales],
     };
   }
 } catch {
@@ -81,9 +92,23 @@ const config: Config = {
 
   themes: ['@docusaurus/theme-mermaid'],
 
+  ...(branding.analyticsScriptUrl
+    ? {
+        scripts: [
+          {
+            src: branding.analyticsScriptUrl,
+            defer: true,
+            ...(branding.analyticsDomain
+              ? {'data-domain': branding.analyticsDomain}
+              : {}),
+          },
+        ],
+      }
+    : {}),
+
   i18n: {
     defaultLocale: 'en',
-    locales: ['en'],
+    locales: branding.locales && branding.locales.length > 0 ? branding.locales : ['en'],
   },
 
   presets: [
@@ -130,6 +155,14 @@ const config: Config = {
           position: 'left',
           label: 'Documentation',
         },
+        ...(branding.locales && branding.locales.length > 1
+          ? [
+              {
+                type: 'localeDropdown' as const,
+                position: 'right' as const,
+              },
+            ]
+          : []),
         {
           href: 'pathname:///admin/',
           label: 'CMS Admin',

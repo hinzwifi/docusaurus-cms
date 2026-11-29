@@ -39,6 +39,7 @@ export interface Post {
   reviewer_username?: string | null;
   review_notes: string;
   comments_enabled: number;
+  locale?: string;
   comment_count?: number;
   published_at: string | null;
   created_at: string;
@@ -77,6 +78,10 @@ export interface SiteBranding {
   heroSecondaryBtnLabel?: string;
   heroSecondaryBtnTo?: string;
   featureCards?: {title: string; description: string}[];
+  customCss?: string;
+  analyticsScriptUrl?: string;
+  analyticsDomain?: string;
+  locales?: string[];
 }
 
 export interface AppriseSettings {
@@ -555,4 +560,112 @@ export const api = {
     }),
   deleteApiKey: (id: number) =>
     request<{ok: boolean}>(`/api-keys/${id}`, {method: 'DELETE'}),
+
+  // Server & Whitelabel Power Features (#1, #2, #4, #8, #9)
+  getStorageConfig: () =>
+    request<{
+      config: {
+        storageProvider: 'local' | 's3' | 'r2';
+        s3: {
+          bucket: string;
+          region: string;
+          endpoint: string;
+          forcePathStyle: boolean;
+          publicUrl: string;
+          hasCredentials: boolean;
+        };
+        r2: {
+          bucket: string;
+          endpoint: string;
+          publicUrl: string;
+          hasCredentials: boolean;
+        };
+      };
+    }>('/storage/config'),
+  saveStorageConfig: (payload: Record<string, unknown>) =>
+    request<{ok: boolean}>('/storage/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testStorageConnection: (provider: 's3' | 'r2') =>
+    request<{ok: boolean; detail: string}>('/storage/test', {
+      method: 'POST',
+      body: JSON.stringify({provider}),
+    }),
+  pushBackupToS3: (filename: string, provider: 's3' | 'r2' = 's3') =>
+    request<{ok: boolean; key: string; detail: string}>(
+      `/backups/${encodeURIComponent(filename)}/push-s3`,
+      {
+        method: 'POST',
+        body: JSON.stringify({provider}),
+      },
+    ),
+  getGitConfig: () =>
+    request<{
+      config: {
+        enabled: boolean;
+        repoUrl: string;
+        branch: string;
+        hasToken: boolean;
+        authorName: string;
+        authorEmail: string;
+        autoPushOnPublish: boolean;
+      };
+    }>('/git/config'),
+  saveGitConfig: (payload: Record<string, unknown>) =>
+    request<{ok: boolean}>('/git/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  gitPushNow: () => request<{ok: boolean; detail: string}>('/git/sync', {method: 'POST'}),
+  gitPullNow: () => request<{ok: boolean; detail: string}>('/git/pull', {method: 'POST'}),
+  getAiConfig: () =>
+    request<{
+      config: {
+        enabled: boolean;
+        provider: 'ollama' | 'openai';
+        baseUrl: string;
+        model: string;
+        hasApiKey: boolean;
+      };
+    }>('/ai/config'),
+  saveAiConfig: (payload: Record<string, unknown>) =>
+    request<{ok: boolean}>('/ai/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  aiAssist: (payload: {
+    task: 'excerpt' | 'polish' | 'summarize' | 'outline';
+    title: string;
+    content: string;
+  }) =>
+    request<{result: string}>('/ai/assist', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listPasskeys: () =>
+    request<{passkeys: {id: number; name: string; credential_id: string; created_at: string}[]}>(
+      '/auth/passkeys',
+    ),
+  deletePasskey: (id: number) =>
+    request<{ok: boolean}>(`/auth/passkeys/${id}`, {method: 'DELETE'}),
+  passkeyRegisterOptions: () =>
+    request<{options: Record<string, unknown>}>('/auth/passkeys/register/options', {
+      method: 'POST',
+    }),
+  passkeyRegisterVerify: (response: unknown, name: string) =>
+    request<{ok: boolean}>('/auth/passkeys/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({response, name}),
+    }),
+  passkeyLoginOptions: (identifier = '') =>
+    request<{options: Record<string, unknown>}>('/auth/passkeys/login/options', {
+      method: 'POST',
+      body: JSON.stringify({identifier}),
+    }),
+  passkeyLoginVerify: (response: unknown, challenge: string) =>
+    request<{user: User}>('/auth/passkeys/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({response, challenge}),
+    }),
 };

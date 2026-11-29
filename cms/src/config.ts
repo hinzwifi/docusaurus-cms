@@ -20,6 +20,7 @@ export interface AppConfig {
   dbPath: string;
   uploadsDir: string;
   allowedOrigins: string[];
+  trustProxy: number | boolean;
   sessionTtlHours: number;
   storageProvider: StorageProviderType;
   s3: {
@@ -65,6 +66,12 @@ export function loadConfig(): AppConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
+    trustProxy:
+      process.env.TRUST_PROXY === 'false' || process.env.TRUST_PROXY === '0'
+        ? false
+        : process.env.TRUST_PROXY === 'true'
+          ? true
+          : Number(process.env.TRUST_PROXY || 1),
     sessionTtlHours: Math.max(1, Number(process.env.SESSION_TTL_HOURS || 72)),
     storageProvider,
     s3: {

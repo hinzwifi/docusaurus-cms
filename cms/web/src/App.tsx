@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {startAuthentication} from '@simplewebauthn/browser';
 import {
   Activity,
   ArrowDown,
@@ -214,6 +215,25 @@ export default function App() {
     }
   }
 
+  async function handlePasskeyLogin() {
+    setAuthError('');
+    try {
+      const {options} = await api.passkeyLoginOptions(identifier.trim());
+      const assertion = await startAuthentication({
+        optionsJSON: options as never,
+      });
+      const res = await api.passkeyLoginVerify(
+        assertion,
+        String(options.challenge || ''),
+      );
+      setUser(res.user);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Passkey sign-in failed.',
+      );
+    }
+  }
+
   async function handleLogout() {
     await api.logout();
     setUser(null);
@@ -411,6 +431,16 @@ export default function App() {
                 : 'Register as Contributor'
               : 'Sign In'}
           </button>
+
+          {authMode === 'login' && hasUsers && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void handlePasskeyLogin()}
+            >
+              Sign in with Passkey
+            </button>
+          )}
 
           {hasUsers && (
             <button

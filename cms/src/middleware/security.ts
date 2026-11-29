@@ -30,6 +30,19 @@ interface RateBucket {
 
 const MAX_RATE_BUCKETS = 5000;
 
+export function getClientIp(req: Request): string {
+  // Prefer Cloudflare Tunnel header when present, else Express trust-proxy req.ip
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) {
+    return cfIp.trim();
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
 export function createAuthRateLimiter(
   maxAttempts = 5,
   windowMs = 15 * 60 * 1000,
@@ -37,7 +50,7 @@ export function createAuthRateLimiter(
   const buckets = new Map<string, RateBucket>();
 
   return (req: Request, res: Response, next: NextFunction): void => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const ip = getClientIp(req);
     const now = Date.now();
 
     // Prevent unbounded map growth

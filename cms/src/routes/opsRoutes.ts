@@ -810,6 +810,27 @@ export function createOpsRoutes(
           // Do not fail branding save if custom.css is read-only
         }
       }
+      // #5 Sync Custom CSS overrides to Docusaurus custom.css if provided
+      if (typeof b.customCss === 'string') {
+        const customCssPath = path.join(config.repoRoot, 'src', 'css', 'custom.css');
+        try {
+          if (fs.existsSync(customCssPath)) {
+            const css = fs.readFileSync(customCssPath, 'utf-8');
+            const cStart = '/* CMS-CUSTOM-CSS-START */';
+            const cEnd = '/* CMS-CUSTOM-CSS-END */';
+            const block = `${cStart}\n${b.customCss.trim()}\n${cEnd}`;
+            const sIdx = css.indexOf(cStart);
+            const eIdx = css.indexOf(cEnd);
+            const nextCss =
+              sIdx !== -1 && eIdx !== -1 && eIdx > sIdx
+                ? `${css.slice(0, sIdx)}${block}${css.slice(eIdx + cEnd.length)}`
+                : `${css.trimEnd()}\n\n${block}\n`;
+            fs.writeFileSync(customCssPath, nextCss, 'utf-8');
+          }
+        } catch {
+          // ignore if custom.css is read-only
+        }
+      }
       onDocsChanged?.();
     }
 

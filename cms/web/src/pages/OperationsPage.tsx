@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import SettingsToolsPanel from './SettingsToolsPanel';
+import ServerIntegrationsPanel from './ServerIntegrationsPanel';
 import {
   api,
   type AnalyticsSummary,
@@ -66,6 +67,7 @@ export default function OperationsPage({
   const [mutedSeeds, setMutedSeeds] = useState<{seed: string; reason: string; created_at: string}[]>([]);
   const [spamKeywords, setSpamKeywords] = useState('');
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [autoBackupS3, setAutoBackupS3] = useState(false);
   const [storageInfo, setStorageInfo] = useState<{
     active: string;
     configured: Record<string, boolean>;
@@ -142,6 +144,10 @@ export default function OperationsPage({
         setAutoBackupEnabled(
           res.settings.auto_backup_enabled === true ||
             res.settings.auto_backup_enabled === 'true',
+        );
+        setAutoBackupS3(
+          res.settings.auto_backup_s3 === true ||
+            res.settings.auto_backup_s3 === 'true',
         );
         if (res.settings.branding && typeof res.settings.branding === 'object') {
           setBranding((prev) => ({
@@ -1203,9 +1209,56 @@ export default function OperationsPage({
                   onChange={(e) =>
                     setBranding({...branding, announcementText: e.target.value})
                   }
-                  placeholder="e.g. 2026 Solar Price Benchmarks are now updated!"
+                  placeholder="e.g. Welcome to our updated documentation portal!"
                 />
               )}
+            </div>
+            <div className="fieldGroup">
+              <label className="fieldLabel" htmlFor="br-locales">
+                Enabled Languages / i18n (comma-separated, e.g. en, es, fil)
+              </label>
+              <input
+                id="br-locales"
+                className="input"
+                value={(branding.locales || ['en']).join(', ')}
+                onChange={(e) =>
+                  setBranding({
+                    ...branding,
+                    locales: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+                placeholder="en, es, fil"
+              />
+            </div>
+            <div className="fieldGroup">
+              <label className="fieldLabel" htmlFor="br-analytics-src">
+                Head Analytics Script URL (Plausible / Umami / Custom)
+              </label>
+              <input
+                id="br-analytics-src"
+                className="input"
+                value={branding.analyticsScriptUrl || ''}
+                onChange={(e) =>
+                  setBranding({...branding, analyticsScriptUrl: e.target.value})
+                }
+                placeholder="https://analytics.yourdomain.com/js/script.js"
+              />
+            </div>
+            <div className="fieldGroup" style={{gridColumn: '1 / -1'}}>
+              <label className="fieldLabel" htmlFor="br-custom-css">
+                Custom CSS Overrides (injected into src/css/custom.css)
+              </label>
+              <textarea
+                id="br-custom-css"
+                className="textarea"
+                style={{fontFamily: 'var(--font-mono)', minHeight: '72px'}}
+                value={branding.customCss || ''}
+                onChange={(e) => setBranding({...branding, customCss: e.target.value})}
+                placeholder="/* e.g. .hero__title { letter-spacing: -0.02em; } */"
+              />
             </div>
           </div>
         </form>
@@ -1450,6 +1503,23 @@ export default function OperationsPage({
                 />
                 Auto Daily Backup
               </label>
+              <label style={{display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem'}}>
+                <input
+                  type="checkbox"
+                  checked={autoBackupS3}
+                  onChange={async (e) => {
+                    const next = e.target.checked;
+                    setAutoBackupS3(next);
+                    await api.saveSettings({auto_backup_s3: next});
+                    setMessage(
+                      next
+                        ? 'Daily backups will also push to S3/R2.'
+                        : 'Offsite S3/R2 backup sync disabled.',
+                    );
+                  }}
+                />
+                Sync Backups to S3/R2
+              </label>
               <button
                 type="button"
                 className="btn btnSm"
@@ -1490,6 +1560,22 @@ export default function OperationsPage({
                 >
                   <span><code>{b.filename}</code> ({Math.max(1, Math.round(b.size_bytes / 1024))} KB)</span>
                   <div className="toolbar">
+                    <button
+                      type="button"
+                      className="btn btnSm"
+                      onClick={async () => {
+                        setError('');
+                        setMessage('');
+                        try {
+                          const res = await api.pushBackupToS3(b.filename);
+                          setMessage(res.detail);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'S3 upload failed.');
+                        }
+                      }}
+                    >
+                      Push to S3
+                    </button>
                     <button
                       type="button"
                       className="btn btnSm"
@@ -1605,6 +1691,7 @@ export default function OperationsPage({
       </div>
 
       <SettingsToolsPanel user={user} />
+      <ServerIntegrationsPanel user={user} />
     </div>
   );
 }

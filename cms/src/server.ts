@@ -12,6 +12,7 @@ import {buildRssXml, createExtraRoutes} from './routes/extraRoutes.js';
 import {createMediaRoutes} from './routes/mediaRoutes.js';
 import {createOpsRoutes} from './routes/opsRoutes.js';
 import {createScheduleRoutes} from './routes/scheduleRoutes.js';
+import {applySavedStorageConfig, createServerRoutes} from './routes/serverRoutes.js';
 import {purgeExpiredSessions} from './services/auth.js';
 import {DocusaurusBuilder} from './services/docusaurusBuilder.js';
 import {importExistingDocs} from './services/docusaurusSync.js';
@@ -32,6 +33,7 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
   const config: AppConfig = {...loadConfig(), ...customConfig};
   const db = initDatabase(config.dbPath);
   const storage = new StorageService(config);
+  applySavedStorageConfig(db, storage);
   const notifier = new AppriseNotifier(db);
   const builder = new DocusaurusBuilder(
     config.repoRoot,
@@ -46,6 +48,7 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
     triggerDocsRebuild,
     config.dbPath,
     config.repoRoot,
+    storage,
   );
 
   // Import existing Docusaurus markdown/MDX files into SQLite on startup
@@ -55,19 +58,30 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
 
   const app = express();
   app.disable('x-powered-by');
+  // #10 Reverse Proxy (cloudflared / Nginx Proxy Manager / Caddy / Traefik)
+  app.set('trust proxy', config.trustProxy);
   app.use(securityHeaders);
-  app.use(
+  app.use((req, res, next) => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const proto = forwardedProto || req.protocol || 'http';
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+    const sameOrigin = host ? `${proto}://${host}` : '';
     cors({
       origin(origin, callback) {
-        if (!origin || config.allowedOrigins.includes(origin)) {
+        if (
+          !origin ||
+          origin === sameOrigin ||
+          config.allowedOrigins.includes(origin) ||
+          config.allowedOrigins.includes('*')
+        ) {
           callback(null, true);
         } else {
           callback(null, false);
         }
       },
       credentials: true,
-    }),
-  );
+    })(req, res, next);
+  });
   app.use(cookieParser());
   app.use(express.json({limit: '2mb'}));
   app.use(attachAuth(db));
@@ -107,6 +121,7 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
   app.use('/api', createScheduleRoutes(db, scheduler));
   app.use('/api', createOpsRoutes(db, storage, config, notifier, triggerDocsRebuild));
   app.use('/api', createExtraRoutes(db, config, notifier, triggerDocsRebuild));
+  app.use('/api', createServerRoutes(db, storage, config, triggerDocsRebuild));
 
   // Public RSS Feed (#9)
   app.get('/rss.xml', (_req, res) => {

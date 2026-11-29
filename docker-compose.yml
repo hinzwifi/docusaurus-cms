@@ -17,6 +17,8 @@ services:
     environment:
       NODE_ENV: production
       CMS_PORT: 4000
+      # Reverse Proxy Support: 1 works for cloudflared, Nginx Proxy Manager, Caddy, Traefik
+      TRUST_PROXY: ${TRUST_PROXY:-1}
       SITE_URL: ${SITE_URL:-https://docs.example.com}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:4000}
       SQLITE_PATH: /app/data/cms.db
