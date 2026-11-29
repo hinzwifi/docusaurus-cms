@@ -9,6 +9,7 @@ export interface DbClient {
   exec: (sql: string) => void;
   prepare: (sql: string) => StatementSync;
   transaction: <T>(fn: () => T) => () => T;
+  checkpoint: () => void;
   close: () => void;
 }
 
@@ -18,8 +19,11 @@ export function initDatabase(dbPath: string): DbClient {
 
   const raw = new DatabaseSync(dbPath);
   raw.exec('PRAGMA journal_mode = WAL;');
+  raw.exec('PRAGMA synchronous = NORMAL;');
   raw.exec('PRAGMA foreign_keys = ON;');
   raw.exec('PRAGMA busy_timeout = 5000;');
+  raw.exec('PRAGMA temp_store = MEMORY;');
+  raw.exec('PRAGMA cache_size = -16000;');
 
   // Restrict DB file permissions to owner read/write only
   try {
@@ -45,7 +49,23 @@ export function initDatabase(dbPath: string): DbClient {
         }
       };
     },
-    close: () => raw.close(),
+    checkpoint: () => {
+      try {
+        raw.exec('PRAGMA optimize;');
+        raw.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Ignore on :memory: or read-only DB
+      }
+    },
+    close: () => {
+      try {
+        raw.exec('PRAGMA optimize;');
+        raw.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Ignore on :memory:
+      }
+      raw.close();
+    },
   };
 
   db.exec(`
@@ -427,6 +447,13 @@ export function initDatabase(dbPath: string): DbClient {
   const mediaCols = db.prepare('PRAGMA table_info(media)').all() as {name: string}[];
   if (!mediaCols.some((c) => c.name === 'thumb_url')) {
     db.exec("ALTER TABLE media ADD COLUMN thumb_url TEXT NOT NULL DEFAULT '';");
+  }
+
+  const analyticsCols = db
+    .prepare('PRAGMA table_info(analytics_events)')
+    .all() as {name: string}[];
+  if (!analyticsCols.some((c) => c.name === 'results_count')) {
+    db.exec('ALTER TABLE analytics_events ADD COLUMN results_count INTEGER NOT NULL DEFAULT 0;');
   }
 
   seedDefaults(db);

@@ -16,7 +16,26 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install & Test CMS Backend + Frontend Build
+        run: |
+          npm --prefix cms ci --no-audit --no-fund
+          npm --prefix cms/web ci --no-audit --no-fund
+          npm --prefix cms run build
+          npm --prefix cms test
+
   build-and-push:
+    needs: smoke-test
     runs-on: ubuntu-latest
     permissions:
       contents: read
