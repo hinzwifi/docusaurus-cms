@@ -478,7 +478,31 @@ async function runTests() {
     assert.equal(pkLoginOpts.status, 200);
     assert.ok(pkLoginOpts.body.options.challenge);
 
-    console.log('ALL 13 WHITELABEL CMS, 2FA, PASSKEY, S3, GIT, AI, PROXY & SECURITY TESTS PASSED!');
+    // 14. Security Hardening: CSP header, SSRF block, and disable public registration
+    assert.ok(health.headers.get('content-security-policy')?.includes("object-src 'none'"));
+    const ssrfTry = await apiFetch(
+      '/ai/config',
+      {method: 'PUT', body: JSON.stringify({baseUrl: 'http://169.254.169.254/latest/meta-data'})},
+      modToken,
+    );
+    assert.equal(ssrfTry.status, 400);
+
+    await apiFetch(
+      '/settings',
+      {method: 'PUT', body: JSON.stringify({registration_enabled: false})},
+      modToken,
+    );
+    const blockedReg = await apiFetch('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'intruder',
+        email: 'intruder@example.com',
+        password: 'StrongPassword123!',
+      }),
+    });
+    assert.equal(blockedReg.status, 403);
+
+    console.log('ALL 14 WHITELABEL CMS, 2FA, PASSKEY, S3, GIT, AI, PROXY, CSP, SSRF & SECURITY TESTS PASSED!');
   } finally {
     server.close();
     instance.close();

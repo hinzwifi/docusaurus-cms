@@ -5,7 +5,14 @@ import cors from 'cors';
 import express from 'express';
 import {loadConfig, type AppConfig} from './config.js';
 import {initDatabase, type DbClient} from './db/database.js';
-import {attachAuth, requireAuth, requireRoles, securityHeaders} from './middleware/security.js';
+import {
+  attachAuth,
+  csrfOriginCheck,
+  requireAuth,
+  requireRoles,
+  securityHeaders,
+} from './middleware/security.js';
+import {SecretBox} from './services/crypto.js';
 import {createAuthRoutes} from './routes/authRoutes.js';
 import {createContentRoutes} from './routes/contentRoutes.js';
 import {buildRssXml, createExtraRoutes} from './routes/extraRoutes.js';
@@ -32,9 +39,10 @@ export interface CmsAppInstance {
 export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance {
   const config: AppConfig = {...loadConfig(), ...customConfig};
   const db = initDatabase(config.dbPath);
+  const secretBox = new SecretBox(config.dbPath);
   const storage = new StorageService(config);
-  applySavedStorageConfig(db, storage);
-  const notifier = new AppriseNotifier(db);
+  applySavedStorageConfig(db, storage, secretBox);
+  const notifier = new AppriseNotifier(db, secretBox);
   const builder = new DocusaurusBuilder(
     config.repoRoot,
     config.nodeEnv !== 'test',
@@ -84,6 +92,7 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
   });
   app.use(cookieParser());
   app.use(express.json({limit: '2mb'}));
+  app.use(csrfOriginCheck(config.allowedOrigins));
   app.use(attachAuth(db));
 
   // Health endpoint
@@ -115,13 +124,13 @@ export function createCmsApp(customConfig?: Partial<AppConfig>): CmsAppInstance 
   );
 
   // API Routes
-  app.use('/api', createAuthRoutes(db, config));
+  app.use('/api', createAuthRoutes(db, config, notifier));
   app.use('/api', createContentRoutes(db, config, triggerDocsRebuild, notifier));
   app.use('/api', createMediaRoutes(db, storage));
   app.use('/api', createScheduleRoutes(db, scheduler));
-  app.use('/api', createOpsRoutes(db, storage, config, notifier, triggerDocsRebuild));
+  app.use('/api', createOpsRoutes(db, storage, config, notifier, triggerDocsRebuild, secretBox));
   app.use('/api', createExtraRoutes(db, config, notifier, triggerDocsRebuild));
-  app.use('/api', createServerRoutes(db, storage, config, triggerDocsRebuild));
+  app.use('/api', createServerRoutes(db, storage, config, triggerDocsRebuild, secretBox));
 
   // Public RSS Feed (#9)
   app.get('/rss.xml', (_req, res) => {

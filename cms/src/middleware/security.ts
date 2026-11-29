@@ -20,7 +20,77 @@ export function securityHeaders(
     'Permissions-Policy',
     'geolocation=(), camera=(), microphone=()',
   );
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "img-src 'self' data: blob: https: http:",
+      "style-src 'self' 'unsafe-inline' https:",
+      "script-src 'self' 'unsafe-inline' https:",
+      "font-src 'self' data: https:",
+      "connect-src 'self' https: http:",
+    ].join('; '),
+  );
   next();
+}
+
+export function csrfOriginCheck(allowedOrigins: string[]) {
+  const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (safeMethods.has(req.method)) {
+      next();
+      return;
+    }
+    // Only enforce Origin/Referer CSRF check on cookie-authenticated browser requests
+    const hasCookie = Boolean(req.cookies?.cms_session);
+    const hasHeaderAuth = Boolean(
+      req.headers.authorization || req.headers['x-api-key'],
+    );
+    if (!hasCookie || hasHeaderAuth) {
+      next();
+      return;
+    }
+
+    const originHeader = String(req.headers.origin || '').trim();
+    const refererHeader = String(req.headers.referer || '').trim();
+    const sourceOrigin =
+      originHeader ||
+      (() => {
+        try {
+          return refererHeader ? new URL(refererHeader).origin : '';
+        } catch {
+          return '';
+        }
+      })();
+
+    if (!sourceOrigin) {
+      next();
+      return;
+    }
+
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim();
+    const proto = forwardedProto || req.protocol || 'http';
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim();
+    const sameOrigin = host ? `${proto}://${host}` : '';
+
+    if (
+      sourceOrigin === sameOrigin ||
+      allowedOrigins.includes(sourceOrigin) ||
+      allowedOrigins.includes('*')
+    ) {
+      next();
+      return;
+    }
+
+    res.status(403).json({error: 'CSRF origin check failed.'});
+  };
 }
 
 interface RateBucket {

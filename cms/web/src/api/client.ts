@@ -61,6 +61,11 @@ export interface PostRevision {
   created_at: string;
 }
 
+export interface HomepageSectionConfig {
+  id: 'hero' | 'features' | 'latestDocs' | 'quickLinks';
+  enabled: boolean;
+}
+
 export interface SiteBranding {
   title: string;
   tagline: string;
@@ -73,11 +78,15 @@ export interface SiteBranding {
   announcementText?: string;
   announcementBg?: string;
   announcementTextColor?: string;
+  heroTitle?: string;
+  heroSubtitle?: string;
   heroPrimaryBtnLabel?: string;
   heroPrimaryBtnTo?: string;
   heroSecondaryBtnLabel?: string;
   heroSecondaryBtnTo?: string;
   featureCards?: {title: string; description: string}[];
+  quickLinks?: {label: string; to: string}[];
+  homepageSections?: HomepageSectionConfig[];
   customCss?: string;
   analyticsScriptUrl?: string;
   analyticsDomain?: string;
@@ -265,7 +274,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  setupStatus: () => request<{hasUsers: boolean; userCount: number}>('/auth/setup-status'),
+  setupStatus: () =>
+    request<{hasUsers: boolean; userCount: number; registrationEnabled?: boolean}>(
+      '/auth/setup-status',
+    ),
   register: (payload: {username: string; email: string; password: string}) =>
     request<{user: User; message: string}>('/auth/register', {
       method: 'POST',

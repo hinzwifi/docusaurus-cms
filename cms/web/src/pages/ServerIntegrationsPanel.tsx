@@ -15,9 +15,10 @@ import {api, type User} from '../api/client';
 
 interface Props {
   user: User;
+  mode?: 'all' | 'storage' | 'security' | 'integrations';
 }
 
-export default function ServerIntegrationsPanel({user}: Props) {
+export default function ServerIntegrationsPanel({user, mode = 'all'}: Props) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -102,6 +103,7 @@ export default function ServerIntegrationsPanel({user}: Props) {
       {msg && <div className="alertSuccess">{msg}</div>}
 
       {/* #9 Passkeys (WebAuthn) */}
+      {(mode === 'all' || mode === 'security') && (
       <div className="panel stack">
         <div className="rowBetween">
           <div className="toolbar">
@@ -169,9 +171,10 @@ export default function ServerIntegrationsPanel({user}: Props) {
           </div>
         )}
       </div>
+      )}
 
       {/* #1 In-UI Storage & Self-Hosted S3 Editor + Test Connection */}
-      {user.role === 'admin' && (
+      {(mode === 'all' || mode === 'storage') && user.role === 'admin' && (
         <form
           className="panel stack"
           onSubmit={async (e) => {
@@ -328,7 +331,7 @@ export default function ServerIntegrationsPanel({user}: Props) {
       )}
 
       {/* #4 Git Auto-Commit & Pull Sync */}
-      {user.role === 'admin' && (
+      {(mode === 'all' || mode === 'integrations') && user.role === 'admin' && (
         <form
           className="panel stack"
           onSubmit={async (e) => {
@@ -457,7 +460,7 @@ export default function ServerIntegrationsPanel({user}: Props) {
       )}
 
       {/* #8 AI Writing & SEO Assistant */}
-      {user.role === 'admin' && (
+      {(mode === 'all' || mode === 'integrations') && user.role === 'admin' && (
         <form
           className="panel stack"
           onSubmit={async (e) => {

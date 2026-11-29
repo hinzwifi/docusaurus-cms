@@ -19,6 +19,7 @@ import {
 } from '../middleware/security.js';
 import {recordAudit} from '../services/audit.js';
 import {createSession, type AuthUser} from '../services/auth.js';
+import {assertSafeExternalUrl, type SecretBox} from '../services/crypto.js';
 import {importExistingDocs} from '../services/docusaurusSync.js';
 import type {StorageService} from '../services/storage.js';
 
@@ -73,14 +74,37 @@ function saveJsonSetting(db: DbClient, key: string, value: unknown): void {
   ).run(key, JSON.stringify(value));
 }
 
-export function applySavedStorageConfig(db: DbClient, storage: StorageService): void {
+export function applySavedStorageConfig(
+  db: DbClient,
+  storage: StorageService,
+  secretBox?: SecretBox,
+): void {
   const saved = loadJsonSetting<{
     storageProvider?: StorageProviderType;
     s3?: Partial<AppConfig['s3']>;
     r2?: Partial<AppConfig['r2']>;
   } | null>(db, 'storage_config', null as never);
   if (saved && typeof saved === 'object') {
-    storage.applyRuntimeOverrides(saved);
+    const decrypted = {
+      ...saved,
+      s3: saved.s3
+        ? {
+            ...saved.s3,
+            secretAccessKey: saved.s3.secretAccessKey
+              ? secretBox?.decrypt(saved.s3.secretAccessKey) ?? saved.s3.secretAccessKey
+              : undefined,
+          }
+        : undefined,
+      r2: saved.r2
+        ? {
+            ...saved.r2,
+            secretAccessKey: saved.r2.secretAccessKey
+              ? secretBox?.decrypt(saved.r2.secretAccessKey) ?? saved.r2.secretAccessKey
+              : undefined,
+          }
+        : undefined,
+    };
+    storage.applyRuntimeOverrides(decrypted);
   }
 }
 
@@ -89,6 +113,7 @@ export function createServerRoutes(
   storage: StorageService,
   config: AppConfig,
   onDocsChanged?: () => void,
+  secretBox?: SecretBox,
 ): Router {
   const router = Router();
 
@@ -109,39 +134,65 @@ export function createServerRoutes(
       r2?: Partial<AppConfig['r2']>;
     }>(db, 'storage_config', {});
 
+    if (body.s3?.endpoint?.trim()) {
+      try {
+        assertSafeExternalUrl(body.s3.endpoint, 'S3 Endpoint');
+      } catch (err) {
+        res.status(400).json({error: err instanceof Error ? err.message : 'Invalid S3 endpoint.'});
+        return;
+      }
+    }
+
+    const rawS3Secret =
+      body.s3?.secretAccessKey?.trim() ||
+      (existing.s3?.secretAccessKey
+        ? secretBox?.decrypt(existing.s3.secretAccessKey) ?? existing.s3.secretAccessKey
+        : '') ||
+      config.s3.secretAccessKey;
+    const rawR2Secret =
+      body.r2?.secretAccessKey?.trim() ||
+      (existing.r2?.secretAccessKey
+        ? secretBox?.decrypt(existing.r2.secretAccessKey) ?? existing.r2.secretAccessKey
+        : '') ||
+      config.r2.secretAccessKey;
+
     const mergedS3: Partial<AppConfig['s3']> = {
       ...(existing.s3 || {}),
       ...(body.s3 || {}),
       accessKeyId: body.s3?.accessKeyId?.trim() || existing.s3?.accessKeyId || config.s3.accessKeyId,
-      secretAccessKey:
-        body.s3?.secretAccessKey?.trim() ||
-        existing.s3?.secretAccessKey ||
-        config.s3.secretAccessKey,
+      secretAccessKey: rawS3Secret,
     };
     const mergedR2: Partial<AppConfig['r2']> = {
       ...(existing.r2 || {}),
       ...(body.r2 || {}),
       accessKeyId: body.r2?.accessKeyId?.trim() || existing.r2?.accessKeyId || config.r2.accessKeyId,
-      secretAccessKey:
-        body.r2?.secretAccessKey?.trim() ||
-        existing.r2?.secretAccessKey ||
-        config.r2.secretAccessKey,
+      secretAccessKey: rawR2Secret,
     };
 
-    const next = {
+    const nextForDb = {
       storageProvider: body.storageProvider || existing.storageProvider || config.storageProvider,
+      s3: {
+        ...mergedS3,
+        secretAccessKey: secretBox && rawS3Secret ? secretBox.encrypt(rawS3Secret) : rawS3Secret,
+      },
+      r2: {
+        ...mergedR2,
+        secretAccessKey: secretBox && rawR2Secret ? secretBox.encrypt(rawR2Secret) : rawR2Secret,
+      },
+    };
+    saveJsonSetting(db, 'storage_config', nextForDb);
+    storage.applyRuntimeOverrides({
+      storageProvider: nextForDb.storageProvider,
       s3: mergedS3,
       r2: mergedR2,
-    };
-    saveJsonSetting(db, 'storage_config', next);
-    storage.applyRuntimeOverrides(next);
+    });
     recordAudit(
       db,
       req.user,
       'storage.update',
       'settings',
       'storage_config',
-      `Updated storage provider (${next.storageProvider})`,
+      `Updated storage provider (${nextForDb.storageProvider})`,
     );
     res.json({ok: true, config: storage.getSafeConfig()});
   });
@@ -225,11 +276,25 @@ export function createServerRoutes(
   router.put('/git/config', requireRoles('admin'), (req: AuthedRequest, res) => {
     const existing = loadJsonSetting<GitSyncConfig>(db, 'git_sync', defaultGitConfig);
     const body = req.body as Partial<GitSyncConfig>;
+    const repoUrl = String(body.repoUrl ?? existing.repoUrl).trim();
+    if (repoUrl) {
+      try {
+        assertSafeExternalUrl(repoUrl, 'Git Repository URL');
+      } catch (err) {
+        res.status(400).json({error: err instanceof Error ? err.message : 'Invalid Git URL.'});
+        return;
+      }
+    }
+    const rawTok = body.token?.trim()
+      ? body.token.trim()
+      : existing.token
+        ? secretBox?.decrypt(existing.token) ?? existing.token
+        : '';
     const next: GitSyncConfig = {
       enabled: Boolean(body.enabled ?? existing.enabled),
-      repoUrl: String(body.repoUrl ?? existing.repoUrl).trim(),
+      repoUrl,
       branch: String(body.branch ?? existing.branch).trim() || 'main',
-      token: body.token?.trim() ? body.token.trim() : existing.token,
+      token: secretBox && rawTok ? secretBox.encrypt(rawTok) : rawTok,
       authorName: String(body.authorName ?? existing.authorName).trim() || 'Docusaurus CMS',
       authorEmail: String(body.authorEmail ?? existing.authorEmail).trim() || 'cms@localhost',
       autoPushOnPublish: Boolean(body.autoPushOnPublish ?? existing.autoPushOnPublish),
@@ -246,7 +311,8 @@ export function createServerRoutes(
       return;
     }
     const gitDir = config.docsDir;
-    const remoteUrl = buildAuthRepoUrl(cfg.repoUrl, cfg.token);
+    const plainTok = secretBox && cfg.token ? secretBox.decrypt(cfg.token) : cfg.token;
+    const remoteUrl = buildAuthRepoUrl(cfg.repoUrl, plainTok);
     try {
       if (!fs.existsSync(path.join(gitDir, '.git'))) {
         await execFileAsync('git', ['init', '-b', cfg.branch], {cwd: gitDir});
@@ -281,7 +347,8 @@ export function createServerRoutes(
       return;
     }
     const gitDir = config.docsDir;
-    const remoteUrl = buildAuthRepoUrl(cfg.repoUrl, cfg.token);
+    const plainTok = secretBox && cfg.token ? secretBox.decrypt(cfg.token) : cfg.token;
+    const remoteUrl = buildAuthRepoUrl(cfg.repoUrl, plainTok);
     try {
       if (!fs.existsSync(path.join(gitDir, '.git'))) {
         await execFileAsync('git', ['init', '-b', cfg.branch], {cwd: gitDir});
@@ -333,12 +400,26 @@ export function createServerRoutes(
   router.put('/ai/config', requireRoles('admin'), (req: AuthedRequest, res) => {
     const existing = loadJsonSetting<AiConfig>(db, 'ai_config', defaultAiConfig);
     const body = req.body as Partial<AiConfig>;
+    const baseUrl = String(body.baseUrl ?? existing.baseUrl).trim().replace(/\/$/, '');
+    if (baseUrl) {
+      try {
+        assertSafeExternalUrl(baseUrl, 'AI Endpoint URL');
+      } catch (err) {
+        res.status(400).json({error: err instanceof Error ? err.message : 'Invalid AI URL.'});
+        return;
+      }
+    }
+    const rawKey = body.apiKey?.trim()
+      ? body.apiKey.trim()
+      : existing.apiKey
+        ? secretBox?.decrypt(existing.apiKey) ?? existing.apiKey
+        : '';
     const next: AiConfig = {
       enabled: Boolean(body.enabled ?? existing.enabled),
       provider: body.provider === 'openai' ? 'openai' : 'ollama',
-      baseUrl: String(body.baseUrl ?? existing.baseUrl).trim().replace(/\/$/, ''),
+      baseUrl,
       model: String(body.model ?? existing.model).trim() || 'llama3.2',
-      apiKey: body.apiKey?.trim() ? body.apiKey.trim() : existing.apiKey,
+      apiKey: secretBox && rawKey ? secretBox.encrypt(rawKey) : rawKey,
     };
     saveJsonSetting(db, 'ai_config', next);
     recordAudit(db, req.user, 'ai.config', 'settings', 'ai_config', `Updated AI (${next.provider}/${next.model})`);
@@ -351,6 +432,14 @@ export function createServerRoutes(
       res.status(400).json({error: 'AI Assistant is not enabled. Configure Ollama or OpenAI in Settings.'});
       return;
     }
+    let safeBaseUrl = '';
+    try {
+      safeBaseUrl = assertSafeExternalUrl(cfg.baseUrl, 'AI Endpoint URL');
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : 'Blocked AI URL.'});
+      return;
+    }
+    const plainApiKey = secretBox && cfg.apiKey ? secretBox.decrypt(cfg.apiKey) : cfg.apiKey;
     const task = String(req.body?.task || 'excerpt');
     const title = String(req.body?.title || '').slice(0, 200);
     const content = String(req.body?.content || '').slice(0, 8000);
@@ -366,7 +455,7 @@ export function createServerRoutes(
     try {
       let result = '';
       if (cfg.provider === 'ollama') {
-        const resp = await fetch(`${cfg.baseUrl}/api/chat`, {
+        const resp = await fetch(`${safeBaseUrl}/api/chat`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -379,14 +468,14 @@ export function createServerRoutes(
         const data = (await resp.json()) as {message?: {content?: string}};
         result = data.message?.content?.trim() || '';
       } else {
-        const endpoint = cfg.baseUrl.endsWith('/chat/completions')
-          ? cfg.baseUrl
-          : `${cfg.baseUrl}/chat/completions`;
+        const endpoint = safeBaseUrl.endsWith('/chat/completions')
+          ? safeBaseUrl
+          : `${safeBaseUrl}/chat/completions`;
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(cfg.apiKey ? {Authorization: `Bearer ${cfg.apiKey}`} : {}),
+            ...(plainApiKey ? {Authorization: `Bearer ${plainApiKey}`} : {}),
           },
           body: JSON.stringify({
             model: cfg.model,
